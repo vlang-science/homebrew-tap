@@ -8,6 +8,7 @@ cask "vlang-science-studio" do
   desc "Reactive scientific computing workbench and visual pipeline desktop app"
   homepage "https://vlang-science.github.io/studio/"
 
+  depends_on :macos
   depends_on arch: :arm64
 
   app "Studio.app"

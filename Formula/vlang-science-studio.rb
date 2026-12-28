@@ -4,12 +4,14 @@ class VlangScienceStudio < Formula
   version "0.2.0"
   license "MIT"
 
-  depends_on :linux
-
-  on_intel do
-    url "https://github.com/vlang-science/studio/releases/download/v0.2.0/studio-v0.2.0-linux-x86_64.tar.gz"
-    sha256 "7552e741e594f2f9e8a10599946bf2acb3e9067599f1e036de56d625a704f424"
+  on_linux do
+    on_intel do
+      url "https://github.com/vlang-science/studio/releases/download/v0.2.0/studio-v0.2.0-linux-x86_64.tar.gz"
+      sha256 "7552e741e594f2f9e8a10599946bf2acb3e9067599f1e036de56d625a704f424"
+    end
   end
+
+  depends_on :linux
 
   preserve_rpath
 
