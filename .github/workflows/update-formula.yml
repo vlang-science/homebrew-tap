@@ -1,0 +1,238 @@
+name: Update formulas and casks
+
+on:
+  repository_dispatch:
+    types: [new-release]
+  workflow_dispatch:
+    inputs:
+      app:
+        description: "Application to update (all, studio, llama.v, science-mcp)"
+        required: false
+        default: "all"
+        type: choice
+        options:
+          - all
+          - studio
+          - llama.v
+          - science-mcp
+      version:
+        description: "Version or tag to update to, or 'latest'"
+        required: false
+        default: "latest"
+        type: string
+  schedule:
+    - cron: "23 4 * * *"
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  update:
+    name: Sync Vlang Science Homebrew formulas & casks
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Resolve latest releases and update Formula/ and Casks/
+        id: sync
+        env:
+          INPUT_APP: ${{ github.event.inputs.app }}
+          PAYLOAD_APP: ${{ github.event.client_payload.app }}
+          INPUT_VERSION: ${{ github.event.inputs.version }}
+          PAYLOAD_VERSION: ${{ github.event.client_payload.version }}
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          target_app="${INPUT_APP:-${PAYLOAD_APP:-all}}"
+          raw_version="${INPUT_VERSION:-${PAYLOAD_VERSION:-latest}}"
+
+          python3 - "$target_app" "$raw_version" <<'PY'
+          import json
+          import re
+          import subprocess
+          import sys
+          from pathlib import Path
+
+          target_app, raw_version = sys.argv[1], sys.argv[2]
+          apps = ["studio", "llama.v", "science-mcp"] if target_app == "all" else [target_app]
+
+          def resolve_tag(repo: str, requested: str) -> str:
+              if not requested or requested == "latest":
+                  out = subprocess.check_output(
+                      ["gh", "release", "list", "-R", repo, "--exclude-drafts", "--limit", "1", "--json", "tagName", "--jq", ".[0].tagName"],
+                      text=True,
+                  ).strip()
+                  return out
+              for candidate in (requested, f"v{requested.lstrip('v')}", requested.lstrip("v")):
+                  res = subprocess.run(["gh", "release", "view", candidate, "-R", repo], capture_output=True)
+                  if res.returncode == 0:
+                      return candidate
+              raise SystemExit(f"Release {requested} not found in {repo}")
+
+          def verify(repo: str, tag: str, assets: list[str]) -> dict[str, str]:
+              out = subprocess.check_output(
+                  ["scripts/verify-release.sh", repo, tag, *assets],
+                  text=True,
+              )
+              res = {}
+              for line in out.splitlines():
+                  sha, name = line.split(None, 1)
+                  res[name.strip()] = sha
+              return res
+
+          def update_file(path: Path, version: str, url_sha_map: dict[str, str]) -> None:
+              text = path.read_text(encoding="utf-8")
+              text = re.sub(r'^(\s*version\s+)"[^"]+"', rf'\1"{version}"', text, count=1, flags=re.M)
+              for pattern, (new_url, new_sha) in url_sha_map.items():
+                  text = re.sub(
+                      rf'(url\s+")([^"]*{pattern}[^"]*)("(?:\s*,\s*verified:\s*"[^"]+")?\s*\n\s*sha256\s+)"[0-9a-f]{{64}}"',
+                      rf'\1{new_url}\3"{new_sha}"',
+                      text,
+                  )
+                  text = re.sub(
+                      rf'(sha256\s+)"[0-9a-f]{{64}}"(\s*\n\s*url\s+"[^"]*{pattern}[^"]*")',
+                      rf'\1"{new_sha}"\2',
+                      text,
+                  )
+              path.write_text(text, encoding="utf-8")
+
+          updated = []
+          for app in apps:
+              repo = f"vlang-science/{app}"
+              tag = resolve_tag(repo, raw_version)
+              version = tag.lstrip("v")
+              if app == "studio":
+                  linux_asset = f"studio-{tag}-linux-x86_64.tar.gz"
+                  macos_asset = f"Studio-{tag}-macos-arm64.dmg"
+                  sums = verify(repo, tag, [linux_asset, macos_asset])
+                  base = f"https://github.com/{repo}/releases/download/{tag}"
+                  update_file(
+                      Path("Formula/vlang-science-studio.rb"),
+                      version,
+                      {r"linux-x86_64\.tar\.gz": (f"{base}/{linux_asset}", sums[linux_asset])},
+                  )
+                  cask = Path("Casks/vlang-science-studio.rb")
+                  ctext = cask.read_text(encoding="utf-8")
+                  ctext = re.sub(r'^(\s*version\s+)"[^"]+"', rf'\1"{version}"', ctext, count=1, flags=re.M)
+                  ctext = re.sub(r'^(\s*sha256\s+)"[0-9a-f]{64}"', rf'\1"{sums[macos_asset]}"', ctext, count=1, flags=re.M)
+                  cask.write_text(ctext, encoding="utf-8")
+                  updated.append(f"studio@{version}")
+              elif app == "llama.v":
+                  linux_asset = "llama-v-linux-x86_64-cpu.tar.gz"
+                  macos_asset = "llama-v-macos-arm64-metal.tar.gz"
+                  sums = verify(repo, tag, [linux_asset, macos_asset])
+                  base = f"https://github.com/{repo}/releases/download/{tag}"
+                  update_file(
+                      Path("Formula/llama-v.rb"),
+                      version,
+                      {
+                          r"macos-arm64-metal\.tar\.gz": (f"{base}/{macos_asset}", sums[macos_asset]),
+                          r"linux-x86_64-cpu\.tar\.gz": (f"{base}/{linux_asset}", sums[linux_asset]),
+                      },
+                  )
+                  updated.append(f"llama.v@{version}")
+              elif app == "science-mcp":
+                  linux_asset = f"science-mcp-{tag}-linux-x86_64.tar.gz"
+                  macos_asset = f"science-mcp-{tag}-macos-arm64.tar.gz"
+                  rel_assets = subprocess.check_output(
+                      ["gh", "release", "view", tag, "-R", repo, "--json", "assets", "--jq", ".assets[].name"],
+                      text=True,
+                  ).splitlines()
+                  base = f"https://github.com/{repo}/releases/download/{tag}"
+                  if linux_asset in rel_assets and macos_asset in rel_assets:
+                      sums = verify(repo, tag, [linux_asset, macos_asset])
+                      formula = "\n".join([
+                          "class ScienceMcp < Formula",
+                          '  desc "Bounded scientific computing Model Context Protocol server written in V"',
+                          '  homepage "https://vlang-science.github.io/science-mcp/"',
+                          f'  version "{version}"',
+                          '  license "MIT"',
+                          "",
+                          "  on_macos do",
+                          "    on_arm do",
+                          f'      url "{base}/{macos_asset}"',
+                          f'      sha256 "{sums[macos_asset]}"',
+                          "    end",
+                          "  end",
+                          "",
+                          "  on_linux do",
+                          "    on_intel do",
+                          f'      url "{base}/{linux_asset}"',
+                          f'      sha256 "{sums[linux_asset]}"',
+                          "    end",
+                          "  end",
+                          "",
+                          "  def install",
+                          '    bin.install "science-mcp"',
+                          "  end",
+                          "",
+                          "  test do",
+                          '    assert_match version.to_s, shell_output("#{bin}/science-mcp --version")',
+                          '    assert_match \'"count"\', shell_output("#{bin}/science-mcp --list-tools")',
+                          "  end",
+                          "end",
+                          "",
+                      ])
+                      Path("Formula/science-mcp.rb").write_text(formula, encoding="utf-8")
+                      updated.append(f"science-mcp@{version}")
+
+          print("Checked:", ", ".join(updated))
+          PY
+
+          for f in Formula/*.rb Casks/*.rb; do
+            ruby -c "$f"
+          done
+
+      - name: Push update branch and open PR
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          if git diff --quiet Formula Casks; then
+            echo "All formulas and casks are already up to date."
+            exit 0
+          fi
+
+          BRANCH="release/sync-formulas"
+          git config user.name "Vlang Science Release Bot"
+          git config user.email "ulisescf.24@gmail.com"
+
+          cred_helper='!f() { echo username=x-access-token; printf password=; printenv GH_TOKEN; }; f'
+          git_auth() {
+            GIT_TERMINAL_PROMPT=0 git -c credential.helper= -c "credential.helper=${cred_helper}" "$@"
+          }
+
+          open_pr_number="$(gh pr list --head "$BRANCH" --state open --json number --jq '.[0].number // empty')"
+          remote_sha="$(git_auth ls-remote --heads origin "refs/heads/${BRANCH}" | awk 'NR == 1 { print $1 }')"
+
+          git checkout -B "$BRANCH"
+          git add Formula Casks
+          git commit -m "chore(formula): sync Vlang Science formulas and casks"
+
+          if [[ -n "$remote_sha" ]]; then
+            git_auth push --force-with-lease="refs/heads/${BRANCH}:${remote_sha}" -u origin "HEAD:refs/heads/${BRANCH}"
+          else
+            git_auth push -u origin "HEAD:refs/heads/${BRANCH}"
+          fi
+
+          if [[ -n "$open_pr_number" ]]; then
+            echo "Updated existing PR #${open_pr_number} for ${BRANCH}"
+          else
+            gh pr create \
+              --base main \
+              --head "$BRANCH" \
+              --title "chore(formula): sync Vlang Science formulas and casks" \
+              --body "Automated Homebrew formula and cask sync verified via \`scripts/verify-release.sh\`." || \
+              echo "::warning::Branch ${BRANCH} pushed; open PR manually if workflow PR creation is disabled."
+          fi

@@ -1,0 +1,277 @@
+name: CI
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - main
+  pull_request:
+    branches:
+      - main
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  lint:
+    name: Formula & Cask Lint + Checksum Verify
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Verify 40-char Action SHA pinning
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import re
+          from pathlib import Path
+
+          any_re = re.compile(r"uses:\s*([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+(?:/.+)?)@([^\s#]+)")
+          unpinned = []
+          for wf in sorted(Path(".github/workflows").glob("*.y*ml")):
+              text = wf.read_text(encoding="utf-8")
+              for action, ref in any_re.findall(text):
+                  if not re.fullmatch(r"[0-9a-f]{40}", ref):
+                      unpinned.append(f"{wf.name}: {action}@{ref}")
+          if unpinned:
+              raise SystemExit("Unpinned actions found:\n" + "\n".join(unpinned))
+          print("All workflow actions pinned to 40-char SHAs.")
+          PY
+
+      - name: Ruby syntax and formula/cask structure check
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          formulas=(Formula/*.rb)
+          casks=(Casks/*.rb)
+          if [ "${#formulas[@]}" -eq 0 ]; then
+            echo "::error::No formula files found under Formula/"
+            exit 1
+          fi
+          for f in "${formulas[@]}"; do
+            ruby -c "$f"
+            grep -Eq '^class [A-Z][A-Za-z0-9]* < Formula' "$f" || {
+              echo "::error::$f: missing 'class ... < Formula'"
+              exit 1
+            }
+            for field in 'desc "' 'homepage "' 'version "' 'license "' 'def install' 'test do'; do
+              grep -qF "$field" "$f" || {
+                echo "::error::$f: missing required formula stanza '$field'"
+                exit 1
+              }
+            done
+          done
+          for c in "${casks[@]}"; do
+            ruby -c "$c"
+            grep -Eq '^cask "[a-z0-9-]+" do' "$c" || {
+              echo "::error::$c: missing cask declaration"
+              exit 1
+            }
+            for field in 'version "' 'sha256 "' 'url "' 'name "' 'desc "' 'homepage "'; do
+              grep -qF "$field" "$c" || {
+                echo "::error::$c: missing required cask stanza '$field'"
+                exit 1
+              }
+            done
+          done
+          echo "Ruby syntax and formula/cask structure OK"
+
+      - name: Verify all formula and cask checksums against upstream releases
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import re
+          import subprocess
+          from pathlib import Path
+
+          url_re = re.compile(
+              r'https://github\.com/(vlang-science/[A-Za-z0-9_.-]+)/releases/download/([^/"]+)/([^"]+)'
+          )
+          sha_re = re.compile(r'sha256\s+"([0-9a-f]{64})"')
+          ver_re = re.compile(r'^\s*version\s+"([^"]+)"', re.M)
+
+          files = sorted(Path("Formula").glob("*.rb")) + sorted(Path("Casks").glob("*.rb"))
+          for path in files:
+              text = path.read_text(encoding="utf-8")
+              m_ver = ver_re.search(text)
+              if not m_ver:
+                  raise SystemExit(f"version not found in {path}")
+              version = m_ver.group(1)
+              expanded = text.replace("#{version}", version)
+              urls = url_re.findall(expanded)
+              shas = sha_re.findall(expanded)
+              if not urls:
+                  raise SystemExit(f"No release URLs found in {path}")
+              if len(urls) != len(shas):
+                  raise SystemExit(f"URL/SHA count mismatch in {path}: {len(urls)} vs {len(shas)}")
+
+              by_release: dict[tuple[str, str], list[tuple[str, str]]] = {}
+              for (repo, tag, asset), expected_sha in zip(urls, shas):
+                  if tag.lstrip("v") != version:
+                      raise SystemExit(f"{path}: tag {tag} does not match version {version}")
+                  by_release.setdefault((repo, tag), []).append((asset, expected_sha))
+
+              for (repo, tag), items in by_release.items():
+                  assets = [a for a, _ in items]
+                  res = subprocess.run(
+                      ["scripts/verify-release.sh", repo, tag, *assets],
+                      check=True,
+                      capture_output=True,
+                      text=True,
+                  )
+                  verified = {}
+                  for line in res.stdout.splitlines():
+                      digest, name = line.split(None, 1)
+                      verified[name.strip()] = digest
+                  for asset, expected_sha in items:
+                      actual = verified.get(asset)
+                      if actual != expected_sha:
+                          raise SystemExit(
+                              f"{path}: SHA-256 mismatch for {repo}@{tag}/{asset}: "
+                              f"expected {expected_sha}, verified {actual}"
+                          )
+                      print(f"Verified {path} -> {repo}@{tag}/{asset}: {actual}")
+          PY
+
+      - name: ShellCheck scripts and workflows
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq shellcheck
+          shellcheck --severity=error --shell=bash scripts/verify-release.sh
+          python3 - <<'PY'
+          import subprocess
+          import tempfile
+          import yaml
+          from pathlib import Path
+
+          for wf_path in sorted(Path(".github/workflows").glob("*.y*ml")):
+              data = yaml.safe_load(wf_path.read_text(encoding="utf-8"))
+              for job_id, job in (data.get("jobs") or {}).items():
+                  for idx, step in enumerate(job.get("steps") or []):
+                      run_cmd = step.get("run")
+                      if not run_cmd or step.get("shell") == "pwsh":
+                          continue
+                      with tempfile.NamedTemporaryFile("w", suffix=".sh", delete=False) as tf:
+                          tf.write("#!/usr/bin/env bash\n")
+                          tf.write(run_cmd)
+                          tmp_path = tf.name
+                      try:
+                          res = subprocess.run(
+                              ["shellcheck", "--severity=error", "--shell=bash", tmp_path],
+                              capture_output=True,
+                              text=True,
+                          )
+                          if res.returncode != 0:
+                              print(f"::error::{wf_path.name} ({job_id} step {idx}):\n{res.stdout}{res.stderr}")
+                              raise SystemExit(1)
+                      finally:
+                          Path(tmp_path).unlink(missing_ok=True)
+          print("ShellCheck passed on scripts and workflow scripts.")
+          PY
+
+  formula-smoke:
+    name: Formula & Cask Smoke Install (${{ matrix.runner }})
+    needs: lint
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        runner: [ubuntu-24.04, macos-15]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+
+      - name: Install Linux runtime libraries for Studio desktop smoke
+        if: runner.os == 'Linux'
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq --no-install-recommends \
+            libgtk-3-0 \
+            libwebkit2gtk-4.1-0 \
+            libsqlite3-0
+
+      - name: Setup Homebrew
+        uses: Homebrew/actions/setup-homebrew@adc387859055a3361ce97cd8b835d79563269a3f # main
+        with:
+          token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Tap local checkout and install formulae
+        run: |
+          set -euo pipefail
+          tap_dir="$(brew --repository)/Library/Taps/vlang-science/homebrew-tap"
+          rm -rf "$tap_dir"
+          mkdir -p "$(dirname "$tap_dir")"
+          ln -sfn "$PWD" "$tap_dir"
+          HOMEBREW_NO_AUTO_UPDATE=1 brew install vlang-science/tap/llama-v
+          if [[ "$(uname -s)" == "Linux" ]]; then
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install vlang-science/tap/science-mcp
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install vlang-science/tap/vlang-science-studio
+          else
+            if grep -q "on_macos" Formula/science-mcp.rb; then
+              HOMEBREW_NO_AUTO_UPDATE=1 brew install vlang-science/tap/science-mcp
+            fi
+            HOMEBREW_NO_AUTO_UPDATE=1 brew install --cask vlang-science/tap/vlang-science-studio
+          fi
+
+      - name: Run brew test and CLI smoke checks
+        run: |
+          set -euo pipefail
+          brew test --verbose vlang-science/tap/llama-v
+          llama-v --help | head -n 5
+          if [[ "$(uname -s)" == "Linux" ]]; then
+            brew test --verbose vlang-science/tap/science-mcp
+            science-mcp --help | head -n 5
+            brew test --verbose vlang-science/tap/vlang-science-studio
+            test -x "$(brew --prefix)/bin/studio"
+            test -x "$(brew --prefix)/bin/vlang-science-studio"
+          else
+            if grep -q "on_macos" Formula/science-mcp.rb; then
+              brew test --verbose vlang-science/tap/science-mcp
+              science-mcp --help | head -n 5
+            fi
+            test -x "/Applications/Studio.app/Contents/MacOS/studio"
+            test -x "$(brew --prefix)/bin/vlang-science-studio"
+          fi
+
+      - name: Brew style check
+        run: |
+          set -euo pipefail
+          brew style Formula/llama-v.rb Formula/science-mcp.rb Formula/vlang-science-studio.rb Casks/vlang-science-studio.rb
+
+  ci-gate:
+    name: CI Gate
+    needs:
+      - lint
+      - formula-smoke
+    if: always()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Verify CI Gate status
+        env:
+          LINT_RES: ${{ needs.lint.result }}
+          SMOKE_RES: ${{ needs.formula-smoke.result }}
+        run: |
+          echo "lint=$LINT_RES"
+          echo "formula-smoke=$SMOKE_RES"
+          for r in "$LINT_RES" "$SMOKE_RES"; do
+            case "$r" in
+              success) ;;
+              *) echo "Upstream job failed or was cancelled: $r"; exit 1 ;;
+            esac
+          done
