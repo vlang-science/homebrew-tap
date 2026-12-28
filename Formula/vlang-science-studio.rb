@@ -1,9 +1,9 @@
 class VlangScienceStudio < Formula
   desc "Reactive scientific computing workbench and visual pipeline desktop app"
   homepage "https://vlang-science.github.io/studio/"
-  url "https://github.com/vlang-science/studio/releases/download/v0.2.0/studio-v0.2.0-linux-x86_64.tar.gz"
-  version "0.2.0"
-  sha256 "7552e741e594f2f9e8a10599946bf2acb3e9067599f1e036de56d625a704f424"
+  url "https://github.com/vlang-science/studio/releases/download/v0.3.0/studio-v0.3.0-linux-x86_64.tar.gz"
+  version "0.3.0"
+  sha256 "add99ba801b17c90db27b6d19bbe61d520a1ea9e9fdda0f6b73b3442d3b03700"
   license "MIT"
 
   depends_on :linux
@@ -18,9 +18,9 @@ class VlangScienceStudio < Formula
 
   def caveats
     <<~EOS
-      Vlang Science Studio requires system GTK 3 and WebKitGTK 4.1 libraries on Linux
-      (for example, libgtk-3-0 and libwebkit2gtk-4.1-0 on Debian/Ubuntu, or gtk3 and
-      webkit2gtk-4.1 on Arch Linux).
+      Vlang Science Studio requires system GTK 3, WebKitGTK 4.1, and SQLite 3 libraries
+      on Linux (for example, libgtk-3-0, libwebkit2gtk-4.1-0, and libsqlite3-0 on
+      Debian/Ubuntu, or gtk3, webkit2gtk-4.1, and sqlite on Arch Linux).
     EOS
   end
 

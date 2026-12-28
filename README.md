@@ -11,7 +11,7 @@ Official Homebrew tap for [Vlang Science](https://vlang-science.github.io/) appl
 |---|---|---|---|
 | `vlang-science-studio` | Formula (Linux) / Cask (macOS) | macOS (`arm64`), Linux (`x86_64`) | `brew install vlang-science/tap/vlang-science-studio` |
 | `llama-v` | Formula | macOS (`arm64` Metal/CPU), Linux (`x86_64` CPU) | `brew install vlang-science/tap/llama-v` |
-| `science-mcp` | Formula | Linux (`x86_64`), macOS (`arm64` starting in `v0.2.0`) | `brew install vlang-science/tap/science-mcp` |
+| `science-mcp` | Formula | macOS (`arm64`), Linux (`x86_64`) | `brew install vlang-science/tap/science-mcp` |
 
 ## Install
 
