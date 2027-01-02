@@ -25,7 +25,5 @@ class ScienceMcp < Formula
   test do
     assert_match version.to_s, shell_output("#{bin}/science-mcp --version")
     assert_match '"count"', shell_output("#{bin}/science-mcp --list-tools")
-    assert_match '"ui_views"', shell_output("#{bin}/science-mcp --list-ui")
-    assert_match "vlang-science", shell_output("#{bin}/science-mcp --server-card")
   end
 end

@@ -1,6 +1,6 @@
 cask "vlang-science-studio" do
-  version "0.3.0"
-  sha256 "1957e98c4279925aa31fd6617f45de1be31695b0339cc1751be1df0d00fe4bfd"
+  version "0.3.1"
+  sha256 "96b412612b6491d57e923c4c42410412b9fd33b4182f865defb09b6578dba20d"
 
   url "https://github.com/vlang-science/studio/releases/download/v#{version}/Studio-v#{version}-macos-arm64.dmg"
   name "Vlang Science Studio"

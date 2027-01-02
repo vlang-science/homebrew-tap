@@ -2,7 +2,7 @@ class VlangScienceStudio < Formula
   desc "Reactive scientific computing workbench and visual pipeline desktop app"
   homepage "https://vlang-science.github.io/studio/"
   url "https://github.com/vlang-science/studio/releases/download/v0.3.0/studio-v0.3.0-linux-x86_64.tar.gz"
-  version "0.3.0"
+  version "0.3.1"
   sha256 "add99ba801b17c90db27b6d19bbe61d520a1ea9e9fdda0f6b73b3442d3b03700"
   license "MIT"
 

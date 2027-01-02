@@ -1,20 +1,20 @@
 class LlamaV < Formula
   desc "GGUF LLM inference engine with llama.cpp-compatible CLI, server, and bench"
   homepage "https://vlang-science.github.io/llama.v/"
-  version "0.2.0"
+  version "0.2.2"
   license "MIT"
 
   on_macos do
     on_arm do
-      url "https://github.com/vlang-science/llama.v/releases/download/v0.2.0/llama-v-macos-arm64-metal.tar.gz"
-      sha256 "d7fa6bedcb0a3dd61d245e8dcbc652c48b13943a8d8b3b296f928c26478b0346"
+      url "https://github.com/vlang-science/llama.v/releases/download/v0.2.2/llama-v-macos-arm64-metal.tar.gz"
+      sha256 "c9f07066d5a4edf60ec7bf6802df796078ae7e7024481b53512da0f2d0182eaf"
     end
   end
 
   on_linux do
     on_intel do
-      url "https://github.com/vlang-science/llama.v/releases/download/v0.2.0/llama-v-linux-x86_64-cpu.tar.gz"
-      sha256 "dc21ec8e779cda5eb599ba62aa2ab7a2f78e9a30d482a106a7facce8dcf46397"
+      url "https://github.com/vlang-science/llama.v/releases/download/v0.2.2/llama-v-linux-x86_64-cpu.tar.gz"
+      sha256 "7e94f25cd16bd0326e2f4fe5db054d8ae9f2878ebe54cfd38c17d15a04e976f0"
     end
   end
 
